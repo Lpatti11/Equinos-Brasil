@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#173c2b">
+  <meta name="description" content="Compre e venda cavalos, eguas, potros e outros equinos com contato direto e seguranca.">
+  <title>Equino Brasil | Compra e venda de cavalos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" data-route="home">
+      <span class="brand-mark">E</span>
+      <span><strong>Equino</strong> Brasil</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#catalogo" data-route="catalogo">Comprar</a>
+      <a href="#como-funciona" data-route="como-funciona">Como funciona</a>
+      <a href="#sobre-nos" data-route="sobre-nos">Sobre nós</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-button" id="favoritesBtn" title="Favoritos">♡<span class="counter" id="favoritesCount">0</span></button>
+      <button class="icon-button" id="messagesBtn" title="Mensagens">✉<span class="counter" id="messagesCount">0</span></button>
+      <button class="button button-ghost" id="loginBtn">Entrar</button>
+      <button class="button button-primary" id="announceBtn">Criar anúncio</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section class="hero">
+      <div class="hero-content">
+        <span class="eyebrow">O campo encontra novas histórias</span>
+        <h1>Seu próximo<br><em>grande parceiro</em><br>está aqui.</h1>
+        <p>Compre e venda cavalos, éguas e potros com segurança, transparência e contato direto.</p>
+        <div class="hero-actions">
+          <button class="button button-accent" id="createListingBtn">Criar anúncio</button>
+          <button class="button button-light" id="createAuctionBtn">Criar leilão</button>
+        </div>
+        <form class="search-box" id="heroSearch">
+          <label>
+            <span>O que você procura?</span>
+            <input type="search" id="searchInput" placeholder="Raça, nome ou modalidade">
+          </label>
+          <label>
+            <span>Onde?</span>
+            <select id="locationInput">
+              <option value="">Todo o Brasil</option>
+              <option>São Paulo</option><option>Minas Gerais</option><option>Goiás</option>
+              <option>Paraná</option><option>Rio Grande do Sul</option><option>Bahia</option>
+            </select>
+          </label>
+          <button class="button button-accent" type="submit">Buscar equinos</button>
+        </form>
+        <div class="trust-row">
+          <span><strong id="activeListingsStat">2.800+</strong> anúncios ativos</span>
+          <span><strong id="registeredUsersStat">100%</strong> contato direto</span>
+          <span><strong id="totalVisitsStat">24h</strong> online</span>
+        </div>
+      </div>
+      <div class="hero-image">
+        <span class="hero-badge">Compra segura<br><strong>Negocie direto</strong></span>
+      </div>
+    </section>
+
+    <section class="section categories-section">
+      <div class="section-heading">
+        <div><span class="eyebrow dark">Encontre por categoria</span><h2>Qual equino você procura?</h2></div>
+      </div>
+      <div class="category-grid" id="categoryGrid"></div>
+    </section>
+
+    <section class="section catalog-section" id="catalogo">
+      <div class="section-heading">
+        <div><span class="eyebrow dark">Selecionados para você</span><h2>Animais em destaque</h2></div>
+        <button class="text-button" id="showAllBtn">Ver todos os anúncios →</button>
+      </div>
+      <div class="filters" id="filters">
+        <button class="filter active" data-filter="Todos">Todos</button>
+        <button class="filter" data-filter="Cavalo">Cavalos</button>
+        <button class="filter" data-filter="Égua">Éguas</button>
+        <button class="filter" data-filter="Potro">Potros</button>
+        <button class="filter" data-filter="Mula">Muares</button>
+        <select id="saleTypeFilter" aria-label="Formato"><option value="">Venda e leilão</option><option value="direct">Venda direta</option><option value="auction">Leilão</option></select>
+        <select id="priceFilter" aria-label="Preço máximo"><option value="">Qualquer preço</option><option value="10000">Até R$ 10 mil</option><option value="30000">Até R$ 30 mil</option><option value="100000">Até R$ 100 mil</option></select>
+      </div>
+      <div class="listing-grid" id="listingGrid"></div>
+      <div class="empty-state hidden" id="emptyState">
+        <div>⌕</div><h3>Nenhum equino encontrado</h3><p>Tente alterar os filtros ou a sua busca.</p>
+      </div>
+    </section>
+
+    <section class="safety-section" id="como-funciona">
+      <div>
+        <span class="eyebrow">Negocie com tranquilidade</span>
+        <h2>Do primeiro contato<br>ao aperto de mão.</h2>
+        <p>Converse com o vendedor pelo chat, peça vídeos e documentos e marque uma visita antes de fechar negócio.</p>
+      </div>
+      <div class="steps">
+        <article><span>01</span><div><h3>Encontre</h3><p>Use filtros para achar o animal ideal.</p></div></article>
+        <article><span>02</span><div><h3>Converse</h3><p>Tire dúvidas diretamente com o anunciante.</p></div></article>
+        <article><span>03</span><div><h3>Visite</h3><p>Conheça o equino e confira os documentos.</p></div></article>
+      </div>
+    </section>
+
+    <section class="about-section" id="sobre-nos">
+      <span class="eyebrow dark">Sobre nós</span>
+      <h2>Conectamos pessoas que compartilham respeito e paixão pelos equinos.</h2>
+      <p>O Equino Brasil nasceu para aproximar criadores, haras, profissionais do campo e pessoas que procuram seu próximo grande parceiro. Criamos um espaço simples e confiável para anunciar, descobrir animais, conversar diretamente com vendedores e participar de leilões online de qualquer lugar do Brasil.</p>
+      <p>Acreditamos que toda boa negociação começa com transparência e termina com confiança. Por isso, incentivamos conversas claras, visitas presenciais, conferência de documentos e o cuidado responsável com cada animal anunciado.</p>
+      <div class="about-logo">
+        <span class="brand-mark">E</span>
+        <span><strong>Equino</strong> Brasil</span>
+      </div>
+    </section>
+    <section class="legal-section" id="legal">
+      <article><h3>Termos de uso</h3><p>Ao utilizar o Equino Brasil, usuários concordam em fornecer informações verdadeiras, respeitar outros participantes e cumprir a legislação aplicável.</p></article>
+      <article><h3>Privacidade e LGPD</h3><p>Tratamos somente os dados necessários para operar contas, anúncios, pagamentos e conversas. Você pode solicitar correção ou exclusão dos seus dados.</p></article>
+      <article><h3>Anúncios e reembolsos</h3><p>Anúncios passam por análise. Pedidos de reembolso são avaliados individualmente quando a publicação não for disponibilizada ou houver cobrança indevida.</p></article>
+      <article><h3>Aviso importante</h3><p>O Equino Brasil conecta compradores e anunciantes, mas não garante a saúde, procedência, documentação ou condição dos animais. Visite, consulte profissionais e confira documentos antes de negociar.</p></article>
+    </section>
+  </main>
+
+  <footer>
+    <a class="brand light" href="#"><span class="brand-mark">E</span><span><strong>Equino</strong> Brasil</span></a>
+    <p>O marketplace de quem vive o campo.</p>
+    <p>© 2026 Equino Brasil. Todos os direitos reservados.</p>
+  </footer>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal" id="modal">
+      <button class="modal-close" id="modalClose">×</button>
+      <div id="modalContent"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="data-service.js"></script>
+  <script src="app.js"></script>
+  <script src="production.js"></script>
+  <script>if("scrollRestoration" in history)history.scrollRestoration="manual";window.addEventListener("load",()=>window.scrollTo(0,0));</script>
+</body>
+</html>
