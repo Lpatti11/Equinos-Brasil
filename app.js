@@ -7,25 +7,60 @@ const store={
 };
 let listings=[];
 let favorites=store.get("equino_favorites",[]);
-let user=store.get("equino_user",null);
+let user=null;
 let conversations=[];
 let activeFilter="Todos", query="", locationQuery="",saleTypeQuery="",priceQuery=0;
 let loginAttempts=[];
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
 const esc=value=>String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
-const secureListings=items=>(items||[]).map(item=>({...item,name:esc(item.name),type:esc(item.type),breed:esc(item.breed),age:esc(item.age),sex:esc(item.sex),color:esc(item.color),city:esc(item.city),state:esc(item.state),seller:esc(item.seller),description:esc(item.description)}));
+const safeHttpUrl=value=>{
+  const raw=String(value||"");
+  if(/[\s"'()<>\\]/.test(raw))return"";
+  try{const url=new URL(raw);return url.protocol==="https:"?url.href:""}catch{return""}
+};
+const safeMediaUrl=value=>{
+  const raw=String(value||"");
+  if(raw.startsWith("blob:"))return raw;
+  if(/^data:image\/(?:jpeg|png|webp);base64,/i.test(raw))return raw;
+  return safeHttpUrl(raw);
+};
+const setBackground=(element,url)=>{const safe=safeMediaUrl(url);element.style.backgroundImage=safe?`url(${JSON.stringify(safe)})`:""};
+const paintListingBackgrounds=(root=document)=>{
+  root.querySelectorAll(".card[data-id] .card-image,[data-listing-image-id]").forEach(element=>{
+    const id=element.dataset.listingImageId||element.closest(".card")?.dataset.id;
+    const item=listings.find(listing=>String(listing.id)===id);
+    setBackground(element,item?.image);
+  });
+};
+const safeFragment=html=>{
+  const template=document.createElement("template");
+  template.innerHTML=String(html||"");
+  template.content.querySelectorAll("script,iframe,object,embed,base,meta,link").forEach(element=>element.remove());
+  template.content.querySelectorAll("*").forEach(element=>[...element.attributes].forEach(attribute=>{
+    const name=attribute.name.toLowerCase(),value=attribute.value.trim();
+    if(name.startsWith("on")||name==="style"){
+      element.removeAttribute(attribute.name);
+      return;
+    }
+    if(["href","src","poster"].includes(name)&&value){
+      const safe=safeHttpUrl(value);
+      if(safe)element.setAttribute(attribute.name,safe);
+      else element.removeAttribute(attribute.name);
+    }
+  }));
+  return template.content;
+};
+const setSafeHtml=(element,html)=>element.replaceChildren(safeFragment(html).cloneNode(true));
+const secureListings=items=>(items||[]).map(item=>({...item,name:esc(item.name),type:esc(item.type),breed:esc(item.breed),age:esc(item.age),sex:esc(item.sex),color:esc(item.color),city:esc(item.city),state:esc(item.state),seller:esc(item.seller),description:esc(item.description),image:safeMediaUrl(item.image),images:(item.images||[]).map(safeMediaUrl).filter(Boolean)}));
 const money=n=>n.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
 const auctionActive=x=>x.saleType==="auction"&&new Date(x.auctionEndsAt).getTime()>Date.now();
 const auctionValue=x=>Number(x.currentBid||x.startingBid||x.price);
-const conversationStoreKey=()=>user?`equino_messages_${user.id||user.email.toLowerCase()}`:null;
 function loadUserConversations(){
-  const key=conversationStoreKey();
-  conversations=key?store.get(key,[]):[];
+  conversations=[];
   updateHeader();
 }
 function saveUserConversations(){
-  const key=conversationStoreKey();
-  if(key)store.set(key,conversations);
+  return;
 }
 function buildRemoteConversations(rows){
   if(!user)return[];
@@ -34,8 +69,8 @@ function buildRemoteConversations(rows){
     const otherId=row.sender_id===user.id?row.recipient_id:row.sender_id;
     const otherName=esc(row.sender_id===user.id?row.recipient?.name:row.sender?.name);
     const key=`${row.listing_id}:${otherId}`;
-    if(!grouped.has(key))grouped.set(key,{key,listingId:row.listing_id,otherId,name:otherName||"Usuário",animal:row.listings?.name||"Equino",messages:[]});
-    grouped.get(key).messages.push({mine:row.sender_id===user.id,text:esc(row.body),mediaUrl:row.media_signed_url,mediaType:row.media_type,mediaName:esc(row.media_name),createdAt:row.created_at,readAt:row.read_at});
+    if(!grouped.has(key))grouped.set(key,{key,listingId:Number(row.listing_id),otherId:String(otherId),name:otherName||"Usuário",animal:esc(row.listings?.name||"Equino"),messages:[]});
+    grouped.get(key).messages.push({mine:row.sender_id===user.id,text:String(row.body||""),mediaUrl:safeHttpUrl(row.media_signed_url),mediaType:row.media_type,mediaName:esc(row.media_name),createdAt:row.created_at,readAt:row.read_at});
   });
   return [...grouped.values()];
 }
@@ -52,7 +87,11 @@ function auctionTimeLeft(x){
 }
 
 function init(){
+  if("scrollRestoration" in history)history.scrollRestoration="manual";
+  window.addEventListener("load",()=>window.scrollTo(0,0),{once:true});
   localStorage.removeItem("equino_messages");
+  localStorage.removeItem("equino_user");
+  Object.keys(localStorage).filter(key=>key.startsWith("equino_messages_")||(key.startsWith("sb-")&&key.endsWith("-auth-token"))).forEach(key=>localStorage.removeItem(key));
   $("#categoryGrid").innerHTML=categories.map(c=>`<button class="category" data-category="${c[0]}"><span class="category-icon">${c[1]}</span><strong>${c[0]}</strong><small data-category-count="${c[0]}">0 anúncios</small></button>`).join("");
   renderListings(); updateHeader();
   $("#heroSearch").addEventListener("submit",e=>{e.preventDefault();query=$("#searchInput").value.toLowerCase();locationQuery=$("#locationInput").value;renderListings();$("#catalogo").scrollIntoView()});
@@ -92,11 +131,12 @@ function filtered(){return listings.filter(x=>(activeFilter==="Todos"||x.type===
 function renderListings(custom){
   updateCategoryCounts();
   const data=custom||filtered();$("#emptyState").classList.toggle("hidden",data.length>0);
-  $("#listingGrid").innerHTML=data.map(x=>`<article class="card" data-id="${x.id}"><div class="card-image" style="background-image:url('${x.image}')"><span class="tag ${x.saleType==="auction"?"auction-tag":""}">${x.saleType==="auction"?(auctionActive(x)?"Leilão ao vivo":"Leilão encerrado"):(x.featured?"Destaque":x.type)}</span><button class="favorite ${favorites.includes(x.id)?"saved":""}" data-id="${x.id}">${favorites.includes(x.id)?"♥":"♡"}</button></div><div class="card-body"><span class="card-meta">${x.type} · ${x.breed}</span><h3>${x.name}</h3><p>${x.age} · ${x.sex} · ${x.color}</p>${x.saleType==="auction"?`<div class="auction-card-info"><small>${x.currentBid?"Lance atual":"Lance inicial"}</small><strong>${money(auctionValue(x))}</strong><span data-auction-countdown="${x.id}">${auctionTimeLeft(x)}</span></div>`:`<div class="card-footer"><span class="price">${money(x.price)}</span><span class="location">${x.city}, ${x.state}</span></div>`}</div></article>`).join("");
+  setSafeHtml($("#listingGrid"),data.map(x=>`<article class="card" data-id="${x.id}"><div class="card-image"><span class="tag ${x.saleType==="auction"?"auction-tag":""}">${x.saleType==="auction"?(auctionActive(x)?"Leilão ao vivo":"Leilão encerrado"):(x.featured?"Destaque":x.type)}</span><button class="favorite ${favorites.includes(x.id)?"saved":""}" data-id="${x.id}">${favorites.includes(x.id)?"♥":"♡"}</button></div><div class="card-body"><span class="card-meta">${x.type} · ${x.breed}</span><h3>${x.name}</h3><p>${x.age} · ${x.sex} · ${x.color}</p>${x.saleType==="auction"?`<div class="auction-card-info"><small>${x.currentBid?"Lance atual":"Lance inicial"}</small><strong>${money(auctionValue(x))}</strong><span data-auction-countdown="${x.id}">${auctionTimeLeft(x)}</span></div>`:`<div class="card-footer"><span class="price">${money(x.price)}</span><span class="location">${x.city}, ${x.state}</span></div>`}</div></article>`).join(""));
+  paintListingBackgrounds($("#listingGrid"));
 }
 async function toggleFavorite(id){const enabled=!favorites.includes(id);favorites=enabled?[...favorites,id]:favorites.filter(x=>x!==id);if(user&&window.EquinoData?.isConfigured)await EquinoData.setFavorite(id,enabled);else store.set("equino_favorites",favorites);updateHeader();renderListings();toast(enabled?"Adicionado aos favoritos":"Removido dos favoritos")}
 function updateHeader(){const unread=conversations.reduce((total,c)=>total+c.messages.filter(m=>!m.mine&&!m.readAt).length,0);$("#favoritesCount").textContent=favorites.length;$("#messagesCount").textContent=unread;$("#loginBtn").textContent=user?user.name.trim()[0].toUpperCase():"Entrar";$("#loginBtn").classList.toggle("profile-button",Boolean(user));$("#loginBtn").title=user?`Perfil de ${user.name}`:"Entrar"}
-function openModal(html,small=false){$("#modalContent").innerHTML=html;$("#modal").classList.toggle("small",small);$("#modalBackdrop").classList.remove("hidden");document.body.style.overflow="hidden"}
+function openModal(html,small=false){$("#modalContent").replaceChildren(safeFragment(html).cloneNode(true));$("#modal").classList.toggle("small",small);$("#modalBackdrop").classList.remove("hidden");document.body.style.overflow="hidden"}
 function closeModal(){$("#modalBackdrop").classList.add("hidden");document.body.style.overflow=""}
 function toast(msg){$("#toast").textContent=msg;$("#toast").classList.add("show");setTimeout(()=>$("#toast").classList.remove("show"),2500)}
 function requireLogin(cb){if(!user){showAuth("Entre para continuar");return}cb()}
@@ -104,7 +144,9 @@ function showDetail(id){
   const x=listings.find(v=>v.id===id);
   const auction=x.saleType==="auction";
   const images=x.images?.length?x.images:[x.image];
-  openModal(`<div class="detail"><div class="detail-gallery"><div class="detail-image" id="detailMainImage" style="background-image:url('${images[0]}')"></div>${images.length>1?`<div class="detail-thumbs">${images.map((image,index)=>`<button class="${index===0?"active":""}" data-image="${image}" style="background-image:url('${image}')"></button>`).join("")}</div>`:""}</div><div class="detail-info"><span class="eyebrow dark">${x.type} · ${x.breed}</span><h2>${x.name}</h2><p>${x.description}</p>${auction?`<div class="auction-panel ${auctionActive(x)?"":"ended"}" data-auction-detail="${x.id}"><span>${auctionActive(x)?"Leilão ao vivo":"Leilão encerrado"}</span><small>${x.currentBid?"Lance atual":"Valor inicial"}</small><strong>${money(auctionValue(x))}</strong><p data-auction-countdown="${x.id}">${auctionTimeLeft(x)}</p><small>${x.bidCount||0} lance(s) · termina em ${new Date(x.auctionEndsAt).toLocaleString("pt-BR")}</small>${auctionActive(x)?`<form id="bidForm"><input name="amount" type="number" min="${auctionValue(x)+1}" step="1" required placeholder="Lance mínimo: ${money(auctionValue(x)+1)}"><button class="button button-accent">Dar lance</button><div class="form-message" id="bidMessage"></div></form>`:""}</div>`:`<div class="detail-price">${money(x.price)}</div>`}<div class="spec-grid"><div class="spec"><small>Idade</small><strong>${x.age}</strong></div><div class="spec"><small>Sexo</small><strong>${x.sex}</strong></div><div class="spec"><small>Pelagem</small><strong>${x.color}</strong></div><div class="spec"><small>Localização</small><strong>${x.city}</strong></div></div><div class="seller-box"><span class="avatar">${x.seller[0]}</span><div><strong>${x.seller}</strong><p>Identidade verificada · Responde rápido</p></div></div><div class="detail-actions"><button class="button button-accent" id="contactSeller">Conversar com anunciante</button><button class="favorite ${favorites.includes(x.id)?"saved":""}" id="detailFav">${favorites.includes(x.id)?"♥":"♡"}</button></div></div></div>`);
+  openModal(`<div class="detail"><div class="detail-gallery"><div class="detail-image" id="detailMainImage"></div>${images.length>1?`<div class="detail-thumbs">${images.map((image,index)=>`<button class="${index===0?"active":""}" data-image-index="${index}"></button>`).join("")}</div>`:""}</div><div class="detail-info"><span class="eyebrow dark">${x.type} · ${x.breed}</span><h2>${x.name}</h2><p>${x.description}</p>${auction?`<div class="auction-panel ${auctionActive(x)?"":"ended"}" data-auction-detail="${x.id}"><span>${auctionActive(x)?"Leilão ao vivo":"Leilão encerrado"}</span><small>${x.currentBid?"Lance atual":"Valor inicial"}</small><strong>${money(auctionValue(x))}</strong><p data-auction-countdown="${x.id}">${auctionTimeLeft(x)}</p><small>${x.bidCount||0} lance(s) · termina em ${new Date(x.auctionEndsAt).toLocaleString("pt-BR")}</small>${auctionActive(x)?`<form id="bidForm"><input name="amount" type="number" min="${auctionValue(x)+1}" step="1" required placeholder="Lance mínimo: ${money(auctionValue(x)+1)}"><button class="button button-accent">Dar lance</button><div class="form-message" id="bidMessage"></div></form>`:""}</div>`:`<div class="detail-price">${money(x.price)}</div>`}<div class="spec-grid"><div class="spec"><small>Idade</small><strong>${x.age}</strong></div><div class="spec"><small>Sexo</small><strong>${x.sex}</strong></div><div class="spec"><small>Pelagem</small><strong>${x.color}</strong></div><div class="spec"><small>Localização</small><strong>${x.city}</strong></div></div><div class="seller-box"><span class="avatar">${x.seller[0]}</span><div><strong>${x.seller}</strong><p>${x.sellerVerified?"Criador ou haras verificado":"Conta ainda não verificada"}</p></div></div><div class="detail-actions"><button class="button button-accent" id="contactSeller">Conversar com anunciante</button><button class="favorite ${favorites.includes(x.id)?"saved":""}" id="detailFav">${favorites.includes(x.id)?"♥":"♡"}</button></div></div></div>`);
+  setBackground($("#detailMainImage"),images[0]);
+  $$(".detail-thumbs button").forEach(button=>setBackground(button,images[Number(button.dataset.imageIndex)]));
   $("#contactSeller").onclick=()=>requireLogin(()=>startConversation(x));
   const shareButton=document.createElement("button");shareButton.className="button button-ghost";shareButton.textContent="Compartilhar";
   shareButton.onclick=async()=>{await navigator.clipboard.writeText(`${location.origin}${location.pathname}?listing=${x.id}`);toast("Link do anúncio copiado")};
@@ -112,7 +154,7 @@ function showDetail(id){
   reportButton.onclick=()=>requireLogin(()=>reportTarget({listingId:x.id,userId:x.sellerId}));
   $(".detail-actions").append(shareButton,reportButton);
   $("#detailFav").onclick=()=>{toggleFavorite(x.id);showDetail(x.id)};
-  $$(".detail-thumbs button").forEach(button=>button.onclick=()=>{$("#detailMainImage").style.backgroundImage=`url('${button.dataset.image}')`;$$(".detail-thumbs button").forEach(item=>item.classList.toggle("active",item===button))});
+  $$(".detail-thumbs button").forEach(button=>button.onclick=()=>{setBackground($("#detailMainImage"),images[Number(button.dataset.imageIndex)]);$$(".detail-thumbs button").forEach(item=>item.classList.toggle("active",item===button))});
   if(auctionActive(x))$("#bidForm").onsubmit=e=>{e.preventDefault();requireLogin(()=>placeAuctionBid(x,Number(new FormData(e.target).get("amount"))))};
 }
 async function placeAuctionBid(x,amount){
@@ -135,14 +177,14 @@ async function placeAuctionBid(x,amount){
 function showAuth(title="Bem-vindo ao Equino Brasil"){
   openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Sua conta</span><h2>${title}</h2><p class="modal-subtitle">Entre para anunciar, favoritar e conversar com vendedores.</p><div class="auth-tabs"><button class="active" data-tab="login">Entrar</button><button data-tab="register">Criar conta</button></div><form id="authForm"><div class="form-grid" id="authFields"><div class="field full"><label>E-mail</label><input type="email" required placeholder="seu@email.com"></div><div class="field full"><label>Senha</label><input type="password" required placeholder="••••••••"></div></div><div class="form-actions"><button class="button button-primary" type="submit">Entrar</button></div></form></div>`,true);
   $$(".auth-tabs button").forEach(b=>b.onclick=()=>{const reg=b.dataset.tab==="register";$$(".auth-tabs button").forEach(x=>x.classList.toggle("active",x===b));$("#authFields").innerHTML=`${reg?'<div class="field full"><label>Nome</label><input name="name" required placeholder="Seu nome completo"></div>':""}<div class="field full"><label>E-mail</label><input name="email" type="email" required placeholder="seu@email.com"></div><div class="field full"><label>Senha</label><input type="password" required placeholder="••••••••"></div>`;$("#authForm button").textContent=reg?"Criar minha conta":"Entrar"});
-  $("#authForm").onsubmit=e=>{e.preventDefault();const fd=new FormData(e.target);user={name:fd.get("name")||"Visitante",email:fd.get("email")||e.target.querySelector('input[type="email"]').value};store.set("equino_user",user);loadUserConversations();closeModal();toast("Você entrou com sucesso")};
+  $("#authForm").onsubmit=e=>{e.preventDefault();const fd=new FormData(e.target);user={name:fd.get("name")||"Visitante",email:fd.get("email")||e.target.querySelector('input[type="email"]').value};loadUserConversations();closeModal();toast("Você entrou com sucesso")};
 }
-function showProfile(){openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Minha conta</span><h2>Olá, ${user.name}</h2><p class="modal-subtitle">${user.email}</p><div class="form-actions"><button class="button button-ghost" id="logout">Sair da conta</button><button class="button button-primary" id="profileAnnounce">Criar anúncio</button></div></div>`,true);$("#logout").onclick=()=>{user=null;conversations=[];store.set("equino_user",null);updateHeader();closeModal();toast("Você saiu da conta")};$("#profileAnnounce").onclick=showAnnounce}
+function showProfile(){openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Minha conta</span><h2>Olá, ${user.name}</h2><p class="modal-subtitle">${user.email}</p><div class="form-actions"><button class="button button-ghost" id="logout">Sair da conta</button><button class="button button-primary" id="profileAnnounce">Criar anúncio</button></div></div>`,true);$("#logout").onclick=()=>{user=null;conversations=[];updateHeader();closeModal();toast("Você saiu da conta")};$("#profileAnnounce").onclick=showAnnounce}
 function showAnnounce(){
   openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Venda seu equino</span><h2>Crie um anúncio</h2><p class="modal-subtitle">Preencha os detalhes para encontrar o comprador ideal.</p><form id="announceForm"><div class="form-grid"><div class="field"><label>Nome do animal</label><input name="name" required></div><div class="field"><label>Tipo</label><select name="type"><option>Cavalo</option><option>Égua</option><option>Potro</option><option>Mula</option><option>Pônei</option></select></div><div class="field"><label>Raça</label><input name="breed" required></div><div class="field"><label>Preço (R$)</label><input name="price" type="number" required></div><div class="field"><label>Idade</label><input name="age" placeholder="Ex.: 5 anos" required></div><div class="field"><label>Pelagem</label><input name="color" required></div><div class="field"><label>Cidade</label><input name="city" required></div><div class="field"><label>Estado</label><select name="state"><option>São Paulo</option><option>Minas Gerais</option><option>Goiás</option><option>Paraná</option><option>Rio Grande do Sul</option><option>Bahia</option></select></div><div class="field full"><label>URL da foto</label><input name="image" placeholder="Cole o endereço de uma foto (opcional)"></div><div class="field full"><label>Descrição</label><textarea name="description" required></textarea></div></div><div class="form-actions"><button class="button button-primary">Publicar anúncio</button></div></form></div>`);
   $("#announceForm").onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));listings.unshift({id:Date.now(),...d,price:+d.price,sex:"Não informado",seller:user.name,featured:false,image:d.image||seedListings[0].image});store.set("equino_listings",listings);closeModal();renderListings();toast("Anúncio publicado com sucesso")};
 }
-function showFavorites(){const items=listings.filter(x=>favorites.includes(x.id));openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Sua seleção</span><h2>Favoritos</h2><p class="modal-subtitle">${items.length} anúncio(s) salvo(s).</p><div class="listing-grid" id="modalListings">${items.map(x=>`<article class="card" data-id="${x.id}"><div class="card-image" style="background-image:url('${x.image}')"></div><div class="card-body"><h3>${x.name}</h3><p>${x.breed}</p><strong>${money(x.price)}</strong></div></article>`).join("")||"<p>Você ainda não salvou nenhum anúncio.</p>"}</div></div>`);$$("#modalListings .card").forEach(c=>c.onclick=()=>showDetail(+c.dataset.id))}
+function showFavorites(){const items=listings.filter(x=>favorites.includes(x.id));openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Sua seleção</span><h2>Favoritos</h2><p class="modal-subtitle">${items.length} anúncio(s) salvo(s).</p><div class="listing-grid" id="modalListings">${items.map(x=>`<article class="card" data-id="${x.id}"><div class="card-image"></div><div class="card-body"><h3>${x.name}</h3><p>${x.breed}</p><strong>${money(x.price)}</strong></div></article>`).join("")||"<p>Você ainda não salvou nenhum anúncio.</p>"}</div></div>`);paintListingBackgrounds($("#modalListings"));$$("#modalListings .card").forEach(c=>c.onclick=()=>showDetail(+c.dataset.id))}
 async function startConversation(x){
   if(x.sellerId===user?.id){toast("Este anúncio é seu");return}
   let conversation=conversations.find(c=>c.listingId===x.id&&c.otherId===x.sellerId);
@@ -153,7 +195,7 @@ function showMessages(activeId){
   if(!conversations.length){openModal(`<div class="modal-content-pad"><span class="eyebrow dark">Chat interno</span><h2>Mensagens</h2><p class="modal-subtitle">Suas conversas com anunciantes aparecerão aqui.</p></div>`);return}
   const active=conversations.find(c=>c.key===String(activeId)||c.listingId===activeId)||conversations[0];
   if(window.EquinoData?.isConfigured)EquinoData.markMessagesRead(active.otherId).catch(console.error);
-  openModal(`<div class="chat-layout"><aside class="chat-list"><span class="eyebrow dark">Conversas</span>${conversations.map(c=>`<div class="chat-contact ${c===active?"active":""}" data-key="${c.key||c.listingId}"><strong>${c.name}</strong><small>Sobre ${c.animal}</small></div>`).join("")}</aside><section class="chat-main"><h3>${active.name}</h3><small>Sobre ${active.animal}</small><div class="messages">${active.messages.map(m=>`<div class="bubble ${m.mine?"mine":""}">${m.mediaType==="image"?`<a href="${m.mediaUrl}" target="_blank" rel="noopener"><img class="chat-media" src="${m.mediaUrl}" alt="${m.mediaName||"Foto enviada"}"></a>`:""}${m.mediaType==="video"?`<video class="chat-media" src="${m.mediaUrl}" controls preload="metadata"></video>`:""}${m.text?`<span>${m.text}</span>`:""}</div>`).join("")||"<p class=\"chat-empty\">Envie a primeira mensagem.</p>"}</div><form class="message-form" id="messageForm"><label class="attach-button" for="chatMedia" title="Enviar foto ou vídeo">＋</label><input class="hidden" id="chatMedia" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"><input id="messageInput" maxlength="2000" placeholder="Digite sua mensagem..."><button class="button button-primary">Enviar</button><div class="attachment-preview hidden" id="attachmentPreview"></div><div class="form-message" id="messageError"></div></form></section></div>`);
+  openModal(`<div class="chat-layout"><aside class="chat-list"><span class="eyebrow dark">Conversas</span>${conversations.map(c=>`<div class="chat-contact ${c===active?"active":""}" data-key="${c.key||c.listingId}"><strong>${c.name}</strong><small>Sobre ${c.animal}</small></div>`).join("")}</aside><section class="chat-main"><h3>${active.name}</h3><small>Sobre ${active.animal}</small><div class="messages">${active.messages.map(m=>`<div class="bubble ${m.mine?"mine":""}">${m.mediaType==="image"?`<a href="${m.mediaUrl}" target="_blank" rel="noopener"><img class="chat-media" src="${m.mediaUrl}" alt="${m.mediaName||"Foto enviada"}"></a>`:""}${m.mediaType==="video"?`<video class="chat-media" src="${m.mediaUrl}" controls preload="metadata"></video>`:""}${m.text?`<span>${esc(m.text)}</span>`:""}</div>`).join("")||"<p class=\"chat-empty\">Envie a primeira mensagem.</p>"}</div><form class="message-form" id="messageForm"><label class="attach-button" for="chatMedia" title="Enviar foto ou vídeo">＋</label><input class="hidden" id="chatMedia" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"><input id="messageInput" maxlength="2000" placeholder="Digite sua mensagem..."><button class="button button-primary">Enviar</button><div class="attachment-preview hidden" id="attachmentPreview"></div><div class="form-message" id="messageError"></div></form></section></div>`);
   $$(".messages .bubble").forEach((bubble,index)=>{const message=active.messages[index],time=document.createElement("time");time.textContent=message.createdAt?`${new Date(message.createdAt).toLocaleString("pt-BR")}${message.mine&&message.readAt?" · lida":""}`:"";bubble.appendChild(time);bubble.querySelectorAll("span").forEach(span=>span.textContent=message.text||"")});
   $$(".chat-contact").forEach(c=>c.onclick=()=>showMessages(c.dataset.key));
   const chatMain=$(".chat-main");

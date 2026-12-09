@@ -1,0 +1,22 @@
+name: Disponibilidade do Equino Brasil
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions: {}
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Conferir a página publicada
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SITE_URL:?Configure SITE_URL com a URL pública do site}"
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+            --max-time 20 --retry 2 "$SITE_URL" --output "$RUNNER_TEMP/inicio.html"
+          grep -Fq 'Equino Brasil' "$RUNNER_TEMP/inicio.html"
+          grep -Fq 'id="listingGrid"' "$RUNNER_TEMP/inicio.html"

@@ -2,19 +2,32 @@
   const config = window.EQUINO_CONFIG || {};
   const isConfigured = Boolean(config.supabaseUrl && config.supabaseAnonKey);
   const client = isConfigured && window.supabase
-    ? window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey)
+    ? window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+      })
     : null;
   const clean=value=>String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
+  const listingSelect="id,seller_id,name,type,breed,age,sex,color,price,sale_type,starting_bid,auction_ends_at,city,state,image_url,image_urls,description,animal_document,health_information,featured,status,created_at";
+  const accessBlocked=access=>access?.blocked_until&&new Date(access.blocked_until).getTime()>Date.now();
+  async function loadCurrentAccess(){
+    const {data,error}=await client.rpc("current_user_access");
+    if(error)throw error;
+    return data||{};
+  }
 
   async function currentUser() {
     if (!client) return null;
     const { data } = await client.auth.getUser();
     const authUser = data.user;
     if (!authUser) return null;
+    const access=await loadCurrentAccess();
+    if(!access.role||accessBlocked(access)){await client.auth.signOut();return null}
     return {
       id: authUser.id,
       name: clean(authUser.user_metadata?.name || authUser.email.split("@")[0]),
-      email: authUser.email
+      email: clean(authUser.email),
+      role: access.role || "user",
+      verified:Boolean(access.verified)
     };
   }
 
@@ -26,17 +39,28 @@
       options: { data: { name } }
     });
     if (error) throw error;
-    return data.user ? { id: data.user.id, name:clean(name), email } : null;
+    return data.user ? { id: data.user.id, name:clean(name), email:clean(email) } : null;
   }
 
   async function login(email, password) {
     if (!client) return null;
     const { data, error } = await client.auth.signInWithPassword({ email, password });
     if (error) throw error;
+    const access=await loadCurrentAccess();
+    if(accessBlocked(access)){
+      await client.auth.signOut();
+      throw new Error(`Sua conta está bloqueada até ${new Date(access.blocked_until).toLocaleString("pt-BR")}.`);
+    }
+    if(!access.role){
+      await client.auth.signOut();
+      throw new Error("O perfil desta conta não foi encontrado. Fale com o suporte.");
+    }
     return {
       id: data.user.id,
       name: clean(data.user.user_metadata?.name || email.split("@")[0]),
-      email
+      email:clean(email),
+      role: access.role || "user",
+      verified:Boolean(access.verified)
     };
   }
 
@@ -45,8 +69,34 @@
   }
 
   async function resetPassword(email) {
-    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+    const redirectTo=`${location.origin}${location.pathname}?password-recovery=1`;
+    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
     if (error) throw error;
+  }
+
+  async function acceptPasswordRecoveryLink() {
+    const hash=new URLSearchParams(location.hash.replace(/^#/,""));
+    const query=new URLSearchParams(location.search);
+    const accessToken=hash.get("access_token");
+    const refreshToken=hash.get("refresh_token");
+    const code=query.get("code");
+    if(accessToken&&refreshToken){
+      const {error}=await client.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
+      if(error)throw error;
+      return true;
+    }
+    if(code){
+      const {error}=await client.auth.exchangeCodeForSession(code);
+      if(error)throw error;
+      return true;
+    }
+    return query.get("password-recovery")==="1"&&Boolean((await client.auth.getSession()).data.session);
+  }
+
+  async function updatePassword(password) {
+    const {error}=await client.auth.updateUser({password});
+    if(error)throw error;
+    await client.auth.signOut();
   }
 
   async function trackVisit() {
@@ -65,7 +115,7 @@
     if (!client) return null;
     const { data, error } = await client
       .from("listings")
-      .select("*, profiles!listings_seller_id_fkey(name), bids(amount, created_at)")
+      .select(`${listingSelect}, profiles!listings_seller_id_fkey(name, verified), bids(amount, created_at)`)
       .eq("status", "active")
       .order("created_at", { ascending: false });
     if (error) throw error;
@@ -88,6 +138,7 @@
       city: item.city,
       state: item.state,
       seller: item.profiles?.name || "Anunciante",
+      sellerVerified: Boolean(item.profiles?.verified),
       sellerId: item.seller_id,
       featured: item.featured,
       image: item.image_url,
@@ -99,7 +150,7 @@
 
   async function loadMyListings() {
     const current=await currentUser();
-    const { data, error }=await client.from("listings").select("*").eq("seller_id",current.id).order("created_at",{ascending:false});
+    const { data, error }=await client.from("listings").select(listingSelect).eq("seller_id",current.id).order("created_at",{ascending:false});
     if(error)throw error;
     return data.map(item=>({...item,sellerId:item.seller_id,saleType:item.sale_type,startingBid:item.starting_bid,auctionEndsAt:item.auction_ends_at,image:item.image_url,images:item.image_urls}));
   }
@@ -237,16 +288,15 @@
 
   async function sendMessage(listingId, recipientId, body, media=null) {
     if(!client)return null;
-    const { data, error }=await client.from("messages").insert({
-      listing_id:listingId,
-      recipient_id:recipientId,
-      body:body.trim(),
-      media_url:media?.path||null,
-      media_type:media?.type||null,
-      media_name:media?.name||null
-    }).select().single();
-    if(error)throw error;
-    return data;
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/send-message",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify({listingId,recipientId,body:body.trim(),media})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Não foi possível enviar a mensagem.");
+    return result.message;
   }
 
   async function uploadChatMedia(file) {
@@ -274,8 +324,7 @@
   }
 
   async function report({listingId=null,userId=null,reason}) {
-    const {error}=await client.from("reports").insert({listing_id:listingId,reported_user_id:userId,reason});
-    if(error)throw error;
+    await submitTrustRequest({type:"report",listingId,userId,reason});
   }
 
   async function loadPayments() {
@@ -284,9 +333,85 @@
     return data;
   }
 
-  async function requestVerification(documentReference, notes) {
-    const {error}=await client.from("verification_requests").insert({document_reference:documentReference,notes});
+  async function loadPaymentEvents() {
+    const {data,error}=await client.from("payment_events").select("*").order("created_at",{ascending:false});
     if(error)throw error;
+    return data;
+  }
+
+  async function requestVerification(documentReference, notes) {
+    await submitTrustRequest({type:"verification",documentReference,notes});
+  }
+
+  async function submitTrustRequest(payload) {
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/submit-trust-request",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify(payload)
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Não foi possível enviar a solicitação.");
+    return result;
+  }
+
+  async function adminUsers(action="list", payload={}) {
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/admin-users",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify({action,...payload})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Ação administrativa não autorizada.");
+    return result;
+  }
+
+  async function adminModeration(action="list", payload={}) {
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/admin-moderation",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify({action,...payload})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Ação de moderação não autorizada.");
+    return result;
+  }
+
+  async function accountPrivacy(action, payload={}) {
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/account-privacy",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify({action,...payload})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Não foi possível concluir a solicitação de privacidade.");
+    return result;
+  }
+
+  async function supportRequest(action="list", payload={}) {
+    const {data}=await client.auth.getSession();
+    const response=await fetch("/.netlify/functions/submit-support-request",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session?.access_token||""}`},
+      body:JSON.stringify({action,...payload})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Não foi possível registrar sua solicitação.");
+    return result;
+  }
+
+  async function reportClientError(source, message, context={}) {
+    if(!client)return;
+    const {data}=await client.auth.getSession();
+    if(!data.session?.access_token)return;
+    await fetch("/.netlify/functions/report-client-error",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+      body:JSON.stringify({source,message:String(message||"").slice(0,1000),context})
+    }).catch(()=>{});
   }
 
   function subscribeToMessages(onChange) {
@@ -330,6 +455,8 @@
     login,
     logout,
     resetPassword,
+    acceptPasswordRecoveryLink,
+    updatePassword,
     trackVisit,
     loadListings,
     loadMyListings,
@@ -350,7 +477,13 @@
     blockUser,
     report,
     loadPayments,
+    loadPaymentEvents,
     requestVerification,
+    adminUsers,
+    adminModeration,
+    accountPrivacy,
+    supportRequest,
+    reportClientError,
     subscribeToMessages,
     placeBid,
     subscribeToAuctions,
